@@ -1,6 +1,6 @@
 Package: locuszoomr
 Title: Gene Locus Plot with Gene Annotations
-Version: 1.2.0
+Version: 1.4.0
 Authors@R: 
     c(person(given = "Myles",family = "Lewis",
     role = c("aut", "cre"),
@@ -20,17 +20,17 @@ biocViews:
 Imports: AnnotationFilter, BiocGenerics, cowplot, ensembldb,
         GenomeInfoDb, GenomicRanges, gggrid, ggplot2, graphics,
         grDevices, grid, gtools, htmltools, IRanges, LDlinkR, memoise,
-        plotly, Rcpp, rlang, rtracklayer, shiny
+        plotly, Rcpp, rlang, rtracklayer, shiny, tools, utils
 LinkingTo: Rcpp
 Suggests: AnnotationDbi, AnnotationHub, dplyr, DT, EnsDb.Hsapiens.v75,
-        ggrepel, knitr, org.Hs.eg.db, rmarkdown, shinycssloaders,
-        shinyFeedback, shinyWidgets, zoo
+        data.table, ggrepel, httr, knitr, org.Hs.eg.db, rmarkdown,
+        shinycssloaders, shinyFeedback, shinyWidgets, stringdist, zoo
 VignetteBuilder: knitr
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
 NeedsCompilation: yes
-Packaged: 2026-10-09 13:07:29 UTC; hhx107
+Packaged: 2026-11-28 14:53:30 UTC; hhx107
 Author: Myles Lewis [aut, cre] (ORCID: <https://orcid.org/0000-0001-9365-5345>),
   Tom Willis [ctb]
 Maintainer: Myles Lewis <myles.lewis@qmul.ac.uk>
 Repository: CRAN
-Date/Publication: 2026-10-09 13:40:02 UTC
+Date/Publication: 2026-11-28 15:20:17 UTC

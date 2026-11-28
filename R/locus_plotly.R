@@ -53,6 +53,21 @@
 #' @param tissue_filter Character vector of tissues to filter LDlink eQTL
 #'   results. See [overlay_plotly()].
 #' @param eqtl_scheme Vector of colours for eQTL genes. See [overlay_plotly()].
+#' @param r2_min Filters points by minimum r^2 with index SNP (only if LD data
+#'   is present).
+#' @param trait_filter Character vector of traits to filter results. See
+#'   [trait_plotly()].
+#' @param trait_category_filter Character vector of GWAS Catalog trait categories
+#'   to filter results. See [trait_plotly()].
+#' @param trait_collapse Logical whether to collapse duplicate GWAS trait
+#'   associations. See [trait_plotly()].
+#' @param trait_ld_scheme Optional colours to colour GWAS trait associations by
+#'   r^2 instead of by trait. See [trait_plotly()].
+#' @param trait_size_by_r2 Logical whether to scale GWAS trait marker size by
+#'   r^2. See [trait_plotly()].
+#' @param qtl_type_filter Character vector of Open Targets QTL types to show when
+#'   `loc` has QTL data from `link_ot()`.
+#' @param qtl_gene_filter Character vector of Open Targets QTL genes to show.
 #' @param ... Optional arguments passed to [scatter_plotly()] to control the
 #'   scatter plot.
 #' @returns A 'plotly' plotting object showing a scatter plot above gene tracks.
@@ -89,6 +104,14 @@ locus_plotly <- function(loc,
                          gene_filter = NULL,
                          tissue_filter = NULL,
                          eqtl_scheme = NULL,
+                         r2_min = 0,
+                         trait_filter = NULL,
+                         trait_category_filter = NULL,
+                         trait_collapse = TRUE,
+                         trait_ld_scheme = NULL,
+                         trait_size_by_r2 = TRUE,
+                         qtl_type_filter = NULL,
+                         qtl_gene_filter = NULL,
                          ...) {
   if (!is.null(loc2) && length(heights) == 2) {
     heights <- c(0.375, 0.375, 0.25)
@@ -96,14 +119,14 @@ locus_plotly <- function(loc,
   pheights <- NULL
   if (any(heights > 1)) {
     pheights <- heights
-    pheights[length(pheights)] <- sum(heights)
+    pheights[length(pheights)] <- sum(heights)  # controls total height
     heights <- heights / sum(heights)
   }
   
   egenes <- NULL
   if (is.null(loc$LDexp)) {
     p <- scatter_plotly(loc, xlab = xlab, ylab = ylab[1], height = pheights[1],
-                        beta = beta[1], ...)
+                        beta = beta[1], r2_min = r2_min, ...)
   } else {
     # overlay LDlink eQTL
     p <- overlay_plotly(loc, xlab = xlab, ylab = ylab[1], height = pheights[1],
@@ -117,7 +140,7 @@ locus_plotly <- function(loc,
     if (is.null(loc2$LDexp)) {
       p2 <- scatter_plotly(loc2, xlab = xlab, ylab = ylab[2],
                            height = pheights[2], showlegend = FALSE,
-                           beta = beta[2])
+                           beta = beta[2], r2_min = r2_min)
     } else {
       # overlay LDlink eQTL
       p2 <- overlay_plotly(loc2, xlab = xlab, ylab = ylab[2],
@@ -128,6 +151,24 @@ locus_plotly <- function(loc,
     }
   }
   
+  # Open Targets first: a local GWAS Catalog fills LDtrait at every locus
+  ptr <- NULL
+  if (!is.null(loc$OTqtl)) {
+    ptr <- qtl_plotly(loc, qtl_type_filter, qtl_gene_filter)
+    egenes <- attr(ptr, "eqtl_genes")
+  } else if (!is.null(loc$LDtrait)) {
+    ptr <- trait_plotly(loc, trait_filter,
+                        category_filter = trait_category_filter,
+                        collapse = trait_collapse, r2_min = r2_min,
+                        ld_scheme = trait_ld_scheme,
+                        size_by_r2 = trait_size_by_r2)
+  }
+  if (!is.null(ptr)) {
+    n <- length(heights)
+    heights <- heights[c(1:(n-1), n-1, n)]
+    heights[1:n] <- heights[1:n] / sum(heights[1:n]) * (1-heights[n+1])
+  }
+  
   if (is.null(highlight)) highlight <- egenes
   
   g <- genetrack_ly(loc, filter_gene_name, filter_gene_biotype, cex.text, 
@@ -136,14 +177,25 @@ locus_plotly <- function(loc,
                     blanks, height = pheights[length(pheights)]) 
     
   if (!is.null(loc2)) {
-    pp <- plotly::subplot(p, p2, g, shareX = TRUE, nrows = 3, heights = heights,
-                           titleY = TRUE, margin = c(0, 0, 0, 0.02))
+    if (is.null(ptr)) {
+      pp <- plotly::subplot(p, p2, g, shareX = TRUE, nrows = 3, heights = heights,
+                            titleY = TRUE, margin = c(0, 0, 0, 0.02))
+    } else {
+      pp <- plotly::subplot(p, p2, ptr, g, shareX = TRUE, nrows = 4, heights = heights,
+                            titleY = TRUE, margin = c(0, 0, 0, 0.02))
+    }
     attr(pp, "eqtl_genes") <- egenes
     return(remap_overlaying_yaxes(pp))
   }
   
-  pp <- plotly::subplot(p, g, shareX = TRUE, nrows = 2, heights = heights,
-                  titleY = TRUE, margin = 0)
+  if (is.null(ptr)) {
+    pp <- plotly::subplot(p, g, shareX = TRUE, nrows = 2, heights = heights,
+                          titleY = TRUE, margin = 0)
+  } else {
+    pp <- plotly::subplot(p, ptr, g, shareX = TRUE, nrows = 3, heights = heights,
+                          titleY = TRUE, margin = c(0, 0, 0, 0.02))
+  }
+  
   attr(pp, "eqtl_genes") <- egenes
   pp
 }

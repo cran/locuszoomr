@@ -56,6 +56,9 @@
 #' @param mh_points Number of points to display in manhattan plot. Default is
 #'   `1e5`.
 #' @param recomb Optional `GRanges` class object of recombination data.
+#' @param gwas_catalog Optional local GWAS Catalog, shown as an extra track at
+#'   every locus: `TRUE` to load the copy saved by [download_gwas_catalog()],
+#'   or an object from [prep_gwas_catalog()] or the path of an RDS file of it.
 #' @param ld_token Personal access token for the LDlink API, available from
 #'   <https://ldlink.nih.gov/?tab=apiaccess>. See `LDlinkR` package
 #'   documentation and [link_LD()]. When empty the LD controls are hidden. LD
@@ -80,6 +83,8 @@
 #' @importFrom shiny renderUI reactiveValues reactive observe observeEvent radioButtons
 #' @importFrom shiny reactiveVal validate need renderText updateTextInput outputOptions
 #' @importFrom shiny showNotification removeNotification HTML downloadButton downloadHandler
+#' @importFrom shiny showTab hideTab sliderInput updateSliderInput showModal modalDialog
+#' @importFrom shiny tagList modalButton
 #' @importFrom htmltools tags br
 #' @importFrom gtools mixedsort
 #' @importFrom stats as.formula setNames
@@ -100,6 +105,7 @@ zoom <- function(data, ens_db,
                  add_hover = NULL,
                  mh_points = 1e5,
                  recomb = NULL,
+                 gwas_catalog = NULL,
                  ld_token = Sys.getenv("LDLINK_TOKEN"),
                  ld_pop = "EUR",
                  seq_filter = c(1:22, 'X', 'Y'),
@@ -114,7 +120,11 @@ zoom <- function(data, ens_db,
   if (!requireNamespace("DT", quietly = TRUE))
     stop("Need DT package", call. = FALSE)
   
+  gcat_source <- catalog_source(substitute(gwas_catalog), gwas_catalog)
+  gwas_catalog <- as_gwas_catalog(gwas_catalog)
   dat_name <- deparse(substitute(data))
+  call. <- match.call()
+  
   data <- data.frame(data)
   # autodetect headings
   dc <- detect_cols(data, chrom[1], pos[1], p[1], labs[1])
@@ -215,8 +225,6 @@ zoom <- function(data, ens_db,
           }
         });'
   
-  # https://shiny.posit.co/r/articles/build/packaging-javascript/
-  
   ui <- fluidPage(
     tags$script(js),
     # 3 plotly scattergl figures gives error "too many active WebGL contexts"
@@ -227,10 +235,15 @@ zoom <- function(data, ens_db,
       .shiny-output-error-validation {
         display: flex;
         align-items: center;
-      }"))
+      }")),
+      (if (!is.null(gwas_catalog)) {
+        tags$style(HTML("
+      #ui_link_traits:not(:empty), #ui_link_qtl:not(:empty), #ui_link_genes:not(:empty) {
+        border-top: 1px solid #ddd; margin-top: 8px; padding-top: 4px; }"))
+      })
     ),
     shinyFeedback::useShinyFeedback(),
-    tabsetPanel(
+    tabsetPanel(id = "topTabs",
       tabPanel("Plot",
                fluidRow(
                  column(11,
@@ -301,20 +314,29 @@ zoom <- function(data, ens_db,
                  )
                ),
                fluidRow(
-                 column(4,
-                        actionButton("left2", NULL, icon = icon("angles-left")),
+                 column(8,
+                        actionButton("left2", NULL, icon = icon("angles-left"),
+                                     style='margin-top:0px;'),
                         actionButton("left", NULL, icon = icon("angle-left")),
                         actionButton("right", NULL, icon = icon("angle-right")),
                         actionButton("right2", NULL, icon = icon("angles-right")),
                         actionButton("zoomin", NULL, icon = icon("magnifying-glass-plus")),
                         actionButton("zoomout", NULL, icon = icon("magnifying-glass-minus")),
-                        uiOutput("save_ui", inline = T)
-                        ),
+                        actionButton("fig_code", NULL, icon = icon("code")),
+                        uiOutput("save_ui", inline = T),
+                        (if (show_ld) {
+                          actionButton("ld_get", "LD")
+                        }),
+                        (if (show_eqtl) {
+                          actionButton("eqtl_get", "eQTL")
+                        }),
+                        (if (show_ld && is.null(gwas_catalog)) {
+                          actionButton("trait_get", "GWAS trait")
+                        }),
+                        actionButton("ot_get", "Open Targets"),
+                        actionButton("ld_clear", "Clear")
+                 ),
                  column(3,
-                        textOutput("pos"),
-                        textOutput("ld_status"),
-                        align = "centre", style='margin-top:7px;'),
-                 column(4,
                         splitLayout(
                           textInput("tex", NULL, placeholder = "chr:start-end, rs or gene",
                                     width = "100%"),
@@ -327,25 +349,31 @@ zoom <- function(data, ens_db,
                           (if (!is.null(recomb)) {
                             checkboxInput("recomb", "show recombination rate", value = TRUE)
                           } else NULL),
+                          (if (!is.null(gwas_catalog)) {
+                            checkboxInput("gwas_catalog", "show GWAS Catalog", value = TRUE)
+                          }),
                           checkboxInput("alltracks", "show all gene tracks"),
                           shinyWidgets::pickerInput("biotype", h5("Select gene biotypes"),
                                       choices = biotypes, selected = biotypes,
                                       multiple = TRUE,
                                       options = shinyWidgets::pickerOptions(actionsBox = TRUE,
                                                               selectedTextFormat = 'count > 1')),
-                          (if (show_ld) {
+                          conditionalPanel("output.has_ld",
+                                           sliderInput("r2_min", h5("Filter r\u00b2"),
+                                                       min = 0, max = 1, value = 0, step = 0.05)
+                          ),
+                          (if (show_ld || !is.null(gwas_catalog)) {
                             fluidRow(
                               column(12,
-                                     h5("LDlink tools"),
-                                     actionButton("ld_get", "Get LD", icon = icon("circle-nodes"),
-                                                  class = "btn-primary btn-sm"),
-                                     (if (show_eqtl) {
-                                       actionButton("eqtl_get", "Get eQTL", icon = icon("compass"),
-                                                    class = "btn-info btn-sm")
-                                     }),
-                                     actionButton("ld_clear", "Clear",
-                                                  class = "btn-default btn-sm")
+                                     uiOutput("ui_link_traits"),
+                                     conditionalPanel("output.has_trait",
+                                                      checkboxInput("trait_collapse", "collapse duplicate associations",
+                                                                    value = TRUE)
+                                     )
                               ))
+                          }),
+                          (if (show_ld) {
+                            uiOutput("ui_link_qtl")
                           }),
                           (if (show_eqtl) {
                             uiOutput("ui_link_genes")
@@ -358,6 +386,12 @@ zoom <- function(data, ens_db,
                           right = TRUE, icon = icon("gear")
                         ))
                  ),
+               fluidRow(
+                 column(3,
+                        textOutput("pos"),
+                        textOutput("ld_status"),
+                        align = "centre", style='margin-top:7px;', offset = 4)
+               ),
                  fluidRow(
                    column(12,
                           plotlyOutput("locus", width = "95vw", height = height[3])
@@ -366,7 +400,36 @@ zoom <- function(data, ens_db,
       ),
       tabPanel("Table",
                fluidRow(
-                 column(12, br(), DT::dataTableOutput("table"))))
+                 column(12, br(),
+                        conditionalPanel('output.coords_ok',
+                                         radioButtons("tab1_type", label = NULL,
+                                                      choices = c("local", "genome"),
+                                                      inline = TRUE)
+                        ),
+                        DT::dataTableOutput("table")
+                 ))
+               ),
+      (if (man2) {
+        tabPanel("Table 2",
+                 fluidRow(
+                   column(12, br(),
+                          conditionalPanel('output.coords_ok',
+                                           radioButtons("tab2_type", label = NULL,
+                                                        choices = c("local", "genome"),
+                                                        inline = TRUE)
+                          ),
+                          DT::dataTableOutput("table2")
+                   ))
+                 )
+      }),
+      (if (!is.null(gwas_catalog)) {
+        tabPanel("GWAS Catalog",
+                 fluidRow(column(12, br(), DT::dataTableOutput("catalog_table"))))
+      }),
+      tabPanel(title = uiOutput("extra_tab_nm"), value = "linktab",
+               fluidRow(
+                 column(12, br(), DT::dataTableOutput("link_table")
+                 )))
     )
   )
   
@@ -606,6 +669,19 @@ zoom <- function(data, ens_db,
                                               zeroline = FALSE, showline = TRUE)))
       })
       
+      # Table 2 tab
+      output$table2 <- DT::renderDataTable({
+        dat <- data2
+        if (input$tab2_type == "local" && !is.null(coords$chr)) {
+          dat <- locv2$i$data
+          validate(need(!is.null(dat), "No data at locus"))
+        }
+        fcols <- colnames(dat)[sapply(dat, class) == "numeric"]
+        fcols <- fcols[!fcols %in% c(chrom[2], pos[2])]
+        DT::datatable(dat, caption = traits[2], rownames = FALSE) %>%
+          DT::formatSignif(fcols, digits = 3)
+      })
+      
     }  # end of 2nd manhattan section
     
     #########
@@ -616,11 +692,14 @@ zoom <- function(data, ens_db,
     locv2 <- reactiveValues(i = NULL)
     ntrace <- reactiveVal()
     genes <- reactiveValues(x = NULL)
-    ld_snp <- reactiveVal(NULL)
+    link_snp <- reactiveVal(NULL)
+    link_type <- reactiveVal(NULL)
     cur_index <- reactiveVal(NULL)
-    eqtl_snp <- reactiveVal(NULL)
-    cur_eqtl <- reactiveVal(NULL)
-    link_eqtl <- reactiveValues(genes = NULL, tissues = NULL)
+    link_eqtl <- reactiveValues(genes = NULL, tissues = NULL, traits = NULL,
+                                categories = NULL, qtl_types = NULL,
+                                qtl_genes = NULL)
+    link_data <- reactiveValues(LDtrait = NULL, trait_category = NULL,
+                                LDexp = NULL, OTqtl = NULL)
     save_plotly <- reactiveValues(p = NULL)
     
     output$locus <- renderPlotly({
@@ -651,10 +730,10 @@ zoom <- function(data, ens_db,
       
       # retrieve LD
       isolate(cur_index(loc1$index_snp))
-      pin <- ld_snp()
+      pin <- link_snp()
       ld_msg <- NULL
-      if (!is.null(pin) && (pin %in% loc1$data[, labs[1]] ||
-          (man2 && pin %in% loc2$data[, labs[2]]))) {
+      if (link_type() == "LD" && !is.null(pin) &&
+          (pin %in% loc1$data[, labs[1]] || (man2 && pin %in% loc2$data[, labs[2]]))) {
         loc1$index_snp <- pin
         loc1b <- withCallingHandlers(
           try(link_LD(loc1, token = ld_token, pop = ld_pop)),
@@ -680,40 +759,39 @@ zoom <- function(data, ens_db,
       }
       
       # retrieve eQTL
-      isolate(cur_eqtl(loc1$index_snp))
-      pin2 <- eqtl_snp()
-      ld_msg <- NULL
       eqtl_scheme <- NULL
-      if (!is.null(pin2) && (pin2 %in% loc1$data[, labs[1]] ||
-                            (man2 && pin2 %in% loc2$data[, labs[2]]))) {
-        message("LDlink eQTL")
-        loc1b <- try(suppressMessages(link_eqtl(loc1, token = ld_token)))
+      if (link_type() == "eQTL" && !is.null(pin) &&
+          (pin %in% loc1$data[, labs[1]] || (man2 && pin %in% loc2$data[, labs[2]]))) {
+        loc1$index_snp <- pin
+        loc1b <- try(link_eqtl(loc1, token = ld_token), silent = TRUE)
         if (inherits(loc1b, "try-error")) {
-          ld_msg <- attr(loc1b, "condition")$message
+          ld_msg <- trimws(attr(loc1b, "condition")$message)
+          message("\n", ld_msg)
         } else loc1 <- loc1b
         removeNotification("ld_busy")
         if (is.null(loc1$LDexp)) {
           showNotification(
-            paste0("eQTL request failed for ", pin2,
+            paste0("eQTL request failed for ", pin,
                    if (is.null(ld_msg)) "" else paste0(" - ", ld_msg)),
             type = "error", duration = 10)
-        }
-        LDX1 <- loc1$LDexp[loc1$LDexp$inData, ]
-        g <- unique(LDX1$Gene_Symbol[order(LDX1$P_value)])
-        tiss <- unique(LDX1$Tissue)
-        if (man2 && !is.null(pin2) && !is.null(loc1$LDexp)) {
-          loc2$index_snp <- pin2
-          loc2b <- try(link_eqtl(loc2, token = ld_token))
-          if (!inherits(loc2b, "try-error")) {
-            loc2 <- loc2b
-            LDX2 <- loc2$LDexp[loc2$LDexp$inData, ]
-            g <- union(g, LDX2$Gene_Symbol[order(LDX2$P_value)])
-            tiss <- union(tiss, LDX2$Tissue)
-            eqtl_scheme <- setNames(rainbow(length(g)), g)  # synchronise colours
+        } else {
+          LDX1 <- loc1$LDexp[loc1$LDexp$inData, ]
+          g <- unique(LDX1$Gene_Symbol[order(LDX1$P_value)])
+          tiss <- unique(LDX1$Tissue)
+          if (man2 && !is.null(pin) && !is.null(loc1$LDexp)) {
+            loc2$index_snp <- pin
+            loc2b <- try(suppressMessages(link_eqtl(loc2, token = ld_token)))
+            if (!inherits(loc2b, "try-error")) {
+              loc2 <- loc2b
+              LDX2 <- loc2$LDexp[loc2$LDexp$inData, ]
+              g <- union(g, LDX2$Gene_Symbol[order(LDX2$P_value)])
+              tiss <- union(tiss, LDX2$Tissue)
+              eqtl_scheme <- setNames(rainbow(length(g)), g)  # synchronise colours
+            }
           }
+          link_eqtl$genes <- sort(g)
+          link_eqtl$tissues <- sort(tiss)
         }
-        link_eqtl$genes <- sort(g)
-        link_eqtl$tissues <- sort(tiss)
       } else {
         link_eqtl$genes <- NULL
       }
@@ -735,6 +813,73 @@ zoom <- function(data, ens_db,
         }
       } else locscheme <- c('grey', 'dodgerblue', 'red')
       
+      # retrieve trait
+      if (link_type() == "GWAS trait" && !is.null(pin) &&
+          (pin %in% loc1$data[, labs[1]] || (man2 && pin %in% loc2$data[, labs[2]]))) {
+        loc1$index_snp <- pin
+        loc1b <- try(link_trait(loc1, token = ld_token, category = TRUE))
+        if (inherits(loc1b, "try-error")) {
+          ld_msg <- attr(loc1b, "condition")$message
+        } else loc1 <- loc1b
+        removeNotification("ld_busy")
+        if (is.null(loc1$LDtrait)) {
+          showNotification(
+            paste0("GWAS trait request failed for ", pin,
+                   if (is.null(ld_msg)) "" else paste0(" - ", ld_msg)),
+            type = "error", duration = 10)
+        }
+        link_eqtl$traits <- sort(unique(loc1$LDtrait$GWAS_Trait))
+        link_eqtl$categories <- sort(unique(loc1$trait_category$category))
+      } else if (!is.null(gwas_catalog) && isTRUE(input$gwas_catalog)) {
+        # local GWAS catalog
+        loc1b <- try(link_gwas_catalog(loc1, gwas_catalog))
+        if (inherits(loc1b, "try-error")) {
+          showNotification(attr(loc1b, "condition")$message,
+                           id = "gcat_error", type = "error", duration = 10)
+        } else {
+          loc1 <- loc1b
+          traits_new <- sort(unique(loc1$LDtrait$GWAS_Trait))
+          # the pickers re-render with every trait selected, so drop filters
+          # from the previous locus now rather than in a second render
+          if (!identical(traits_new, isolate(link_eqtl$traits))) {
+            trait_filter(NULL)
+            trait_category_filter(NULL)
+          }
+          link_eqtl$traits <- traits_new
+          link_eqtl$categories <- sort(unique(loc1$trait_category$category))
+        }
+      } else {
+        link_eqtl$traits <- NULL
+        link_eqtl$categories <- NULL
+      }
+      
+      # retrieve Open Targets QTL credible sets
+      if (identical(link_type(), "Open Targets") && !is.null(pin) &&
+          (pin %in% loc1$data[, labs[1]] || (man2 && pin %in% loc2$data[, labs[2]]))) {
+        loc1$index_snp <- pin
+        ld_msg <- NULL
+        loc1b <- try(link_ot(loc1))
+        if (inherits(loc1b, "try-error")) {
+          ld_msg <- attr(loc1b, "condition")$message
+        } else loc1 <- loc1b
+        removeNotification("ld_busy")
+        if (is.null(loc1$OTqtl)) {
+          showNotification(
+            paste0("No Open Targets QTL data for ", pin,
+                   if (is.null(ld_msg)) "" else paste0(" - ", ld_msg)),
+            type = "warning", duration = 10)
+        }
+        link_eqtl$qtl_types <- sort(unique(loc1$OTqtl$type))
+        link_eqtl$qtl_genes <- sort(unique(loc1$OTqtl$gene))
+      } else {
+        link_eqtl$qtl_types <- NULL
+        link_eqtl$qtl_genes <- NULL
+      }
+      link_data$LDtrait <- loc1$LDtrait
+      link_data$trait_category <- loc1$trait_category
+      link_data$LDexp <- loc1$LDexp
+      link_data$OTqtl <- loc1$OTqtl
+      
       isolate(width <- loc_width())
       isolate(biotype <- input_biotype())
       h <- c(0.6, 0.4)
@@ -755,14 +900,20 @@ zoom <- function(data, ens_db,
                    ylab = man_ylab,
                    gene_filter = eqtl_gene_filter(),
                    tissue_filter = eqtl_tissue_filter(),
-                   eqtl_scheme = eqtl_scheme)
+                   eqtl_scheme = eqtl_scheme,
+                   trait_filter = trait_filter(),
+                   trait_category_filter = trait_category_filter(),
+                   r2_min = if ("ld" %in% colnames(loc1$data)) r2_min(),
+                   trait_size_by_r2 = is.null(gwas_catalog),
+                   trait_collapse = !isFALSE(input$trait_collapse),
+                   qtl_type_filter = qtl_type_filter(),
+                   qtl_gene_filter = qtl_gene_filter())
       ntrace(length(p$x$data) -2)
       save_plotly$p <- p
       p
     })
     
     output$ui_genes <- renderUI({
-      # req(length(genes$x) > 1)
       g <- c("all", genes$x)
       isolate(ig <- input$select_gene)
       if (length(ig) == 0 || !ig %in% genes$x) ig <- "all"
@@ -786,17 +937,100 @@ zoom <- function(data, ens_db,
                     choices = link_eqtl$tissues, selected = link_eqtl$tissues,
                     multiple = TRUE,
                     options = shinyWidgets::pickerOptions(actionsBox = TRUE,
-                                            selectedTextFormat = 'count > 1'))
+                                            selectedTextFormat = 'count > 1',
+                                            liveSearch = TRUE))
       ))
+    })
+    
+    output$ui_link_traits <- renderUI({
+      req(link_eqtl$traits)
+      cat_ok <- !(is.null(link_eqtl$categories) || 
+          (length(link_eqtl$categories) == 1 && is.na(link_eqtl$categories)))
+      fluidRow(
+        column(12,
+               (if (cat_ok) {
+                 shinyWidgets::pickerInput(
+                   "trait_category_filter", h5("Select GWAS trait categories"),
+                   choices = link_eqtl$categories,
+                   selected = link_eqtl$categories,
+                   multiple = TRUE,
+                   options = shinyWidgets::pickerOptions(
+                     actionsBox = TRUE,
+                     selectedTextFormat = 'count > 1',
+                     dropdownAlignRight = 'auto'))
+               }),
+               shinyWidgets::pickerInput("trait_filter", h5("Select GWAS traits"),
+                                         choices = link_eqtl$traits,
+                                         selected = link_eqtl$traits,
+                                         multiple = TRUE,
+                                         options = shinyWidgets::pickerOptions(
+                                           actionsBox = TRUE,
+                                           selectedTextFormat = 'count > 1',
+                                           dropdownAlignRight = 'auto',
+                                           liveSearch = TRUE))
+        ))
+    })
+    
+    # conditionalPanel for trait_collapse checkbox
+    output$has_trait <- reactive({!is.null(link_eqtl$traits)})
+    outputOptions(output, "has_trait", suspendWhenHidden = FALSE)
+    
+    output$ui_link_qtl <- renderUI({
+      req(link_eqtl$qtl_types)
+      fluidRow(column(12,
+        shinyWidgets::pickerInput("qtl_type_filter", h5("Select QTL types"),
+                                  choices = link_eqtl$qtl_types,
+                                  selected = link_eqtl$qtl_types,
+                                  multiple = TRUE,
+                                  options = shinyWidgets::pickerOptions(
+                                    actionsBox = TRUE,
+                                    selectedTextFormat = 'count > 2')),
+        (if (length(link_eqtl$qtl_genes) > 1) {
+          shinyWidgets::pickerInput("qtl_gene_filter", h5("Select QTL genes"),
+                                    choices = link_eqtl$qtl_genes,
+                                    selected = link_eqtl$qtl_genes,
+                                    multiple = TRUE,
+                                    options = shinyWidgets::pickerOptions(
+                                      actionsBox = TRUE,
+                                      selectedTextFormat = 'count > 3'))
+        })
+      ))
+    })
+    
+    # if local Catalog track is off and then toggled on, removes OT if present 
+    has_OT <- reactive({identical(link_type(), "Open Targets")}) 
+    
+    observeEvent(input$gwas_catalog, {
+      req(input$gwas_catalog)
+      if (input$gwas_catalog && has_OT()) {
+        link_snp(NULL)
+        link_type(NULL)
+      }
     })
     
     eqtl_gene_filter <- reactiveVal(NULL)
     eqtl_tissue_filter <- reactiveVal(NULL)
+    trait_filter <- reactiveVal(NULL)
+    trait_category_filter <- reactiveVal(NULL)
+    qtl_type_filter <- reactiveVal(NULL)
+    qtl_gene_filter <- reactiveVal(NULL)
     
     deb_gene_filter <- reactive({input$eqtl_gene_filter}) %>% debounce(500)
     deb_tissue_filter <- reactive({input$eqtl_tissue_filter}) %>% debounce(500)
+    deb_trait_filter <- reactive({input$trait_filter}) %>% debounce(500)
+    deb_category_filter <- reactive({input$trait_category_filter}) %>%
+      debounce(500)
+    deb_qtl_filter <- reactive({input$qtl_type_filter}) %>% debounce(500)
+    deb_qtl_gene_filter <- reactive({input$qtl_gene_filter}) %>% debounce(500)
+    
+    r2_min <- reactive({input$r2_min}) %>% debounce(500)
+    
+    # conditionalPanel for r2 slider
+    output$has_ld <- reactive({"ld" %in% colnames(loc$i$data)})
+    outputOptions(output, "has_ld", suspendWhenHidden = FALSE)
     
     # prevents ui update double trigger output$locus
+    # NULL special meaning = all categories ticked
     observeEvent(deb_gene_filter(), {
       i <- deb_gene_filter()
       geneset <- link_eqtl$genes
@@ -814,6 +1048,46 @@ zoom <- function(data, ens_db,
         eqtl_tissue_filter(i)
       } else eqtl_tissue_filter(NULL)
     })
+    
+    observeEvent(deb_trait_filter(), {
+      i <- deb_trait_filter()
+      tset <- link_eqtl$traits
+      req(i, tset)
+      if (!identical(i, tset)) {
+        trait_filter(i)
+      } else trait_filter(NULL)
+    })
+    
+    observeEvent(deb_category_filter(), {
+      i <- deb_category_filter()
+      cset <- link_eqtl$categories
+      req(i, cset)
+      if (!identical(i, cset)) {
+        trait_category_filter(i)
+      } else trait_category_filter(NULL)
+    })
+    
+    observeEvent(deb_qtl_filter(), {
+      i <- deb_qtl_filter()
+      tset <- link_eqtl$qtl_types
+      req(tset)
+      if (is.null(i)) {
+        qtl_type_filter(character(0))
+      } else if (!identical(i, tset)) {
+        qtl_type_filter(i)
+      } else qtl_type_filter(NULL)
+    }, ignoreNULL = FALSE)
+    
+    observeEvent(deb_qtl_gene_filter(), {
+      i <- deb_qtl_gene_filter()
+      gset <- link_eqtl$qtl_genes
+      req(length(gset) > 1)
+      if (is.null(i)) {
+        qtl_gene_filter(character(0))
+      } else if (!identical(i, gset)) {
+        qtl_gene_filter(i)
+      } else qtl_gene_filter(NULL)
+    }, ignoreNULL = FALSE)
     
     observeEvent(input$left2, {
       dif <- diff(coords$xrange)
@@ -847,6 +1121,7 @@ zoom <- function(data, ens_db,
     
     # temporary fix for R/plotly layout.xaxis.minallowed not working
     observeEvent(coords$xrange, {
+      req(coords$xrange)
       if (coords$xrange[1] < 0) {
         coords$xrange <- signif(coords$xrange - coords$xrange[1], 3)
       }
@@ -917,9 +1192,71 @@ zoom <- function(data, ens_db,
     
     # Table tab
     output$table <- DT::renderDataTable({
-      cols <- colnames(data)[sapply(data, class) == "numeric"]
-      cols <- cols[!cols %in% c(chrom[1], pos[1])]
-      DT::datatable(data) %>% DT::formatSignif(cols, digits = 3)
+      dat <- data
+      if (input$tab1_type == "local" && !is.null(coords$chr)) {
+        dat <- loc$i$data
+        validate(need(!is.null(dat), "No data at locus"))
+      }
+      fcols <- colnames(dat)[sapply(dat, class) == "numeric"]
+      fcols <- fcols[!fcols %in% c(chrom[1], pos[1])]
+      DT::datatable(dat, caption = traits[1], rownames = FALSE) %>%
+        DT::formatSignif(fcols, digits = 3)
+    })
+    
+    # Extra table tab
+    output$link_table <- DT::renderDataTable({
+      # a local GWAS Catalog has its own tab, so this one is for eQTL
+      if (!is.null(link_data$LDtrait) && is.null(gwas_catalog)) {
+        tab <- trait_table(shiny::reactiveValuesToList(link_data), trait_filter(),
+                           trait_category_filter(),
+                           !isFALSE(input$trait_collapse))
+        tab$PMID <- pubmed_links(tab$PMID)
+        num <- c("r2", "P")
+      } else if (!is.null(link_data$OTqtl)) {
+        tab <- qtl_table(shiny::reactiveValuesToList(link_data),
+                         qtl_type_filter(), qtl_gene_filter())
+        num <- c("P", "Beta", "PIP")
+      } else {
+        tab <- eqtl_table(shiny::reactiveValuesToList(link_data), eqtl_gene_filter(),
+                          eqtl_tissue_filter())
+        num <- c("r2", "Effect size", "P")
+      }
+      req(tab)
+      DT::datatable(tab, rownames = FALSE,
+                    escape = setdiff(colnames(tab), "PMID")) %>%
+        DT::formatSignif(num, digits = 3)
+    })
+    
+    # local GWAS Catalog tab
+    output$catalog_table <- DT::renderDataTable({
+      validate(need(!is.null(link_data$LDtrait), "GWAS Catalog track is switched off"))
+      tab <- trait_table(shiny::reactiveValuesToList(link_data), trait_filter(),
+                         trait_category_filter(), !isFALSE(input$trait_collapse))
+      tab$PMID <- pubmed_links(tab$PMID)
+      fcols <- if ("r2" %in% colnames(tab)) c("r2", "P") else "P"
+      DT::datatable(tab, rownames = FALSE,
+                    escape = setdiff(colnames(tab), "PMID"),
+                    caption = if (!is.null(gwas_catalog$date))
+                      paste("GWAS Catalog associations added up to", gwas_catalog$date)) %>%
+        DT::formatSignif(fcols, digits = 3)
+    })
+    
+    # control extra table tab title
+    output$extra_tab_nm <- renderText({
+      if (!is.null(link_data$LDtrait) && is.null(gwas_catalog)) return("GWAS Catalog associations")
+      if (!is.null(link_data$LDexp)) return("eQTL associations")
+      if (!is.null(link_data$OTqtl)) return("QTL credible sets (Open Targets)")
+      ""
+    })
+    
+    # show/hide extra table tab
+    observe({
+      if ((!is.null(link_data$LDtrait) && is.null(gwas_catalog)) ||
+          !is.null(link_data$LDexp) || !is.null(link_data$OTqtl)) {
+        showTab("topTabs", "linktab")
+      } else {
+        hideTab("topTabs", "linktab")
+      }
     })
     
     # detect change to x axis range
@@ -970,7 +1307,7 @@ zoom <- function(data, ens_db,
       lx <- seg2line(TX$start, TX$end)
       ly <- seg2line(-TX$row, -TX$row)
       hovertext <- paste0(TX$gene_name,
-                          TX$fullname,
+                          strwrap2(TX$fullname, 80),
                           "<br>Gene ID: ", TX$gene_id,
                           "<br>Biotype: ", TX$gene_biotype,
                           "<br>Start: ", TX$start * 1e6,
@@ -1087,61 +1424,92 @@ zoom <- function(data, ens_db,
       }
       showNotification(paste0("Fetching LD for ", snp, " - click a point to re-base"),
                        id = "ld_busy", duration = NULL)
-      ld_snp(snp)
-      eqtl_snp(NULL)
+      updateSliderInput(session, "r2_min", value = 0)
+      link_snp(NULL)  # so a repeat press re-renders
+      link_snp(snp)
+      link_type("LD")
     })
     
     observeEvent(input$ld_clear, {
-      ld_snp(NULL)
-      eqtl_snp(NULL)
+      link_snp(NULL)
+      link_type(NULL)
       link_eqtl$genes <- NULL
       link_eqtl$tissues <- NULL
       removeNotification("ld_busy")
     })
     
-    # LD rebase click on locus
+    # LDlink rebase click on locus
     observe({
       s <- event_data("plotly_click", source = "plotly_locus")
       req(s, !is.null(s$key))
-      cur <- isolate(ld_snp())
+      cur <- isolate(link_snp())
+      ltype <- isolate(link_type())
       req(!is.null(cur))
       snp <- as.character(s$key)[1]
       req(!is.na(snp), nzchar(snp))
+      # trait-track points can be SNPs absent from the data, which LD can't use
+      req(snp %in% isolate(loc$i$data[, labs[1]]) ||
+            (man2 && snp %in% isolate(locv2$i$data[, labs[2]])))
       if (identical(snp, cur)) return()
-      showNotification(paste0("Fetching LD for ", snp),
+      showNotification(paste0("Fetching ", ltype, " for ", snp),
                        id = "ld_busy", duration = NULL)
-      ld_snp(snp)
+      link_snp(snp)
     })
     
     output$ld_status <- renderText({
-      if (!is.null(ld_snp())) {
-        if (man2) {
-          req(ld_snp() %in% c(loc$i$data[, labs[1]], locv2$i$data[, labs[2]]))
-        } else {
-          req(ld_snp() %in% loc$i$data[, labs])
-        }
-        paste0("LD: ", ld_snp(), " (", ld_pop, ")")
+      req(link_snp())
+      if (man2) {
+        req(link_snp() %in% c(loc$i$data[, labs[1]], locv2$i$data[, labs[2]]))
       } else {
-        if (man2) {
-          req(eqtl_snp() %in% c(loc$i$data[, labs[1]], locv2$i$data[, labs[2]]))
-        } else {
-          req(eqtl_snp() %in% loc$i$data[, labs])
-        }
+        req(link_snp() %in% loc$i$data[, labs])
+      }
+      if (link_type() == "LD") {
+        paste0("LD: ", link_snp(), " (", ld_pop, ")")
+      } else if (link_type() == "eQTL") {
         "eQTL overlay"
       }
     })
     
     # retrieve eQTL
     observeEvent(input$eqtl_get, {
-      snp <- cur_eqtl()
+      snp <- cur_index()
       if (is.null(snp) || is.na(snp)) {
         showNotification("No index SNP in view", type = "warning")
         return()
       }
       showNotification(paste0("Fetching eQTL data"),
                        id = "ld_busy", duration = NULL)
-      eqtl_snp(snp)
-      ld_snp(NULL)
+      link_snp(NULL)  # so a repeat press re-renders
+      link_snp(snp)
+      link_type("eQTL")
+    })
+    
+    # retrieve trait
+    observeEvent(input$trait_get, {
+      snp <- cur_index()
+      if (is.null(snp) || is.na(snp)) {
+        showNotification("No index SNP in view", type = "warning")
+        return()
+      }
+      showNotification(paste0("Fetching GWAS trait data"),
+                       id = "ld_busy", duration = NULL)
+      link_snp(NULL)  # so a repeat press re-renders
+      link_snp(snp)
+      link_type("GWAS trait")
+    })
+    
+    # retrieve Open Targets QTL credible sets
+    observeEvent(input$ot_get, {
+      snp <- cur_index()
+      if (is.null(snp) || is.na(snp)) {
+        showNotification("No index SNP in view", type = "warning")
+        return()
+      }
+      showNotification("Fetching Open Targets QTL data",
+                       id = "ld_busy", duration = NULL)
+      link_snp(NULL)  # so a repeat press re-renders
+      link_snp(snp)
+      link_type("Open Targets")
     })
     
     # inline conditional UI
@@ -1177,6 +1545,62 @@ zoom <- function(data, ens_db,
       } else {
         saveRDS(save_plotly$p, file)
       }
+    })
+    
+    # R code for a static figure of the current view
+    current_figure_state <- function() isolate({
+      pin <- link_snp()
+      in_view <- !is.null(pin) &&
+        (pin %in% loc$i$data[, labs[1]] || (man2 && pin %in% locv2$i$data[, labs[2]]))
+      bt <- input_biotype()
+      if (setequal(bt, biotypes)) bt <- NULL
+      list(call. = call.,
+           man2 = man2,
+           qtl_found = !is.null(link_data$OTqtl),
+           ens_db = ens_db,
+           recomb_on = !is.null(recomb) && isTRUE(input$recomb),
+           gwas_catalog = if (!is.null(gwas_catalog)) gcat_source,
+           catalog_on = isTRUE(input$gwas_catalog),
+           chrom = chrom, pos = pos, p = p, labs = labs,
+           chr = coords$chr, xrange = coords$xrange,
+           link_type = link_type(), link_snp = pin, link_snp_in_view = in_view,
+           ld_token = ld_token, ld_pop = ld_pop,
+           pcutoff = pcutoff, traits = if (man2) traits,
+           eqtl_gene = eqtl_gene, beta = beta,
+           select_gene = input$select_gene, biotype = bt,
+           maxrows = if (isTRUE(input$alltracks)) NULL else 8,
+           trait_filter = trait_filter(),
+           category_filter = trait_category_filter(),
+           collapse = !isFALSE(input$trait_collapse),
+           r2_min = r2_min(),
+           eqtl_gene_filter = eqtl_gene_filter(),
+           eqtl_tissue_filter = eqtl_tissue_filter(),
+           qtl_type_filter = qtl_type_filter(),
+           qtl_gene_filter = qtl_gene_filter())
+    })
+    
+    observeEvent(input$fig_code, {
+      req(coords$chr)
+      code <- figure_code(current_figure_state())
+      showModal(modalDialog(
+        tags$pre(id = "fig_code_text", code),
+        title = "R code for this view", size = "l", easyClose = TRUE,
+        footer = tagList(
+          # the Clipboard API is missing outside secure contexts and blocked in
+          # some viewers (e.g. RStudio), so fall back to selecting the text
+          tags$button("Copy", class = "btn btn-primary", onclick = paste0(
+            "var b = this, el = document.getElementById('fig_code_text');",
+            "var done = function(ok) {b.textContent = ok ? 'Copied' : 'Press Ctrl/Cmd+C';};",
+            "var fallback = function() {",
+            "  var r = document.createRange(); r.selectNodeContents(el);",
+            "  var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);",
+            "  var ok = false; try {ok = document.execCommand('copy');} catch (e) {}",
+            "  if (ok) s.removeAllRanges(); done(ok);};",
+            "if (navigator.clipboard && window.isSecureContext) {",
+            "  navigator.clipboard.writeText(el.innerText).then(",
+            "    function() {done(true);}, fallback);",
+            "} else fallback();")),
+          modalButton("Close"))))
     })
     
   }

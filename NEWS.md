@@ -1,6 +1,31 @@
 News
 =====
 
+# locuszoomr 1.4.0
+###### 24/11/2026
+* Added code button to `zoom()` to open a window showing code needed to 
+reproduce the set of plots currently visible in the zoom browser [TW & ML].
+* Added `r2_min` argument to `scatter_plot()` etc to grey out points below an LD 
+r^2 threshold. 
+
+# locuszoomr 1.3.2
+###### 12/11/2026
+
+## Major update
+* Improved UI in `zoom()`.
+* Added 'GWAS trait' button to `zoom()` to pull GWAS Catalog trait information 
+via LDlink and display it as an extra track.
+* Added `download_gwas_catalog()` function which downloads and caches a copy of 
+the GWAS Catalog so that this track can always be displayed in `zoom()` [Tom 
+Willis].
+* Added button to `zoom()` to pull credible QTL sets from Open Targets [Tom 
+Willis].
+* Improved tables in `zoom()` to show local/genome data and LDlink eQTL/ GWAS 
+Catalog trait data.
+* Added `link_trait()` to pull GWAS Catalog trait data and add it to a `locus` 
+object.
+* Added `trait_plotly()` to display GWAS trait SNPs as an extra track.
+
 # locuszoomr 1.2.0
 ###### 26/09/2026
 * Added Get eQTL button to `zoom()` to pull LDlink API eQTL information and 

@@ -28,6 +28,14 @@ locus_plotly(
   gene_filter = NULL,
   tissue_filter = NULL,
   eqtl_scheme = NULL,
+  r2_min = 0,
+  trait_filter = NULL,
+  trait_category_filter = NULL,
+  trait_collapse = TRUE,
+  trait_ld_scheme = NULL,
+  trait_size_by_r2 = TRUE,
+  qtl_type_filter = NULL,
+  qtl_gene_filter = NULL,
   ...
 )
 }
@@ -98,6 +106,29 @@ See \code{\link[=overlay_plotly]{overlay_plotly()}}.}
 results. See \code{\link[=overlay_plotly]{overlay_plotly()}}.}
 
 \item{eqtl_scheme}{Vector of colours for eQTL genes. See \code{\link[=overlay_plotly]{overlay_plotly()}}.}
+
+\item{r2_min}{Filters points by minimum r^2 with index SNP (only if LD data
+is present).}
+
+\item{trait_filter}{Character vector of traits to filter results. See
+\code{\link[=trait_plotly]{trait_plotly()}}.}
+
+\item{trait_category_filter}{Character vector of GWAS Catalog trait categories
+to filter results. See \code{\link[=trait_plotly]{trait_plotly()}}.}
+
+\item{trait_collapse}{Logical whether to collapse duplicate GWAS trait
+associations. See \code{\link[=trait_plotly]{trait_plotly()}}.}
+
+\item{trait_ld_scheme}{Optional colours to colour GWAS trait associations by
+r^2 instead of by trait. See \code{\link[=trait_plotly]{trait_plotly()}}.}
+
+\item{trait_size_by_r2}{Logical whether to scale GWAS trait marker size by
+r^2. See \code{\link[=trait_plotly]{trait_plotly()}}.}
+
+\item{qtl_type_filter}{Character vector of Open Targets QTL types to show when
+\code{loc} has QTL data from \code{link_ot()}.}
+
+\item{qtl_gene_filter}{Character vector of Open Targets QTL genes to show.}
 
 \item{...}{Optional arguments passed to \code{\link[=scatter_plotly]{scatter_plotly()}} to control the
 scatter plot.}

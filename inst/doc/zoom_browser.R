@@ -11,7 +11,8 @@
 # zoom(SLE_gwas, ens_db = "EnsDb.Hsapiens.v75")
 
 ## ----out.width='100%', echo=FALSE---------------------------------------------
-knitr::include_graphics("zoom1.png")
+knitr::include_graphics("zoom1a.png")
+knitr::include_graphics("zoom1b.png")
 
 ## ----eval=FALSE---------------------------------------------------------------
 # library(rtracklayer)
@@ -23,10 +24,24 @@ knitr::include_graphics("zoom1.png")
 # zoom(SLE_gwas, ens_db = "EnsDb.Hsapiens.v75", recomb = recomb.hg19, ld_token = "my_token")
 
 ## ----out.width='100%', echo=FALSE---------------------------------------------
-knitr::include_graphics("zoom2.png")
+knitr::include_graphics("zoom_ld.png")
 
 ## ----out.width='100%', echo=FALSE---------------------------------------------
 knitr::include_graphics("zoom_eqtl.png")
+
+## ----eval=FALSE---------------------------------------------------------------
+# download_gwas_catalog()
+# zoom(SLE_gwas, ens_db = "EnsDb.Hsapiens.v75", recomb = recomb.hg19,
+#      gwas_catalog = TRUE, ld_token = "my_token")
+
+## ----out.width='100%', echo=FALSE---------------------------------------------
+knitr::include_graphics("zoom_gcat.png")
+
+## ----eval=FALSE---------------------------------------------------------------
+# gcat <- load_gwas_catalog()
+# loc <- locus(SLE_gwas, gene = "IRF5", flank = 5e5, ens_db = "EnsDb.Hsapiens.v75")
+# loc <- link_gwas_catalog(loc, gcat)
+# locus_plotly(loc)
 
 ## ----eval=FALSE---------------------------------------------------------------
 # # load ensembl Homo sapiens database v113
@@ -46,4 +61,22 @@ knitr::include_graphics("zoom_eqtl.png")
 ## ----out.width='100%', echo=FALSE---------------------------------------------
 knitr::include_graphics("dbl_gwas_manh.png")
 knitr::include_graphics("dbl_loc_eqtl.png")
+
+## ----eval=FALSE---------------------------------------------------------------
+# library(locuszoomr)
+# library(EnsDb.Hsapiens.v75)
+# 
+# loc <- locus(SLE_gwas, seqname = "7", xrange = c(128083877, 129083877),
+#              ens_db = "EnsDb.Hsapiens.v75", chrom = "chrom", pos = "pos",
+#              p = "p", labs = "rsid", index_snp = "rs35000415")
+# loc <- link_LD(loc, token = Sys.getenv("LDLINK_TOKEN"), pop = "EUR")
+# gcat <- load_gwas_catalog()
+# loc <- link_gwas_catalog(loc, gcat)
+# 
+# oldpar <- set_layers(2)
+# scatter_plot(loc, xticks = FALSE, r2_min = 0.5)
+# trait_plot(loc, r2_min = 0.5,
+#            size_by_r2 = FALSE)
+# genetracks(loc, maxrows = 8)
+# par(oldpar)
 
